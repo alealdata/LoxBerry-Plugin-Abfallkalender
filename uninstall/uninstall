@@ -1,0 +1,8 @@
+#!/bin/bash
+# Runs as root on uninstall - nothing running in the background, the cron job is removed by LoxBerry
+PFOLDER=${3:-abfallkalender}
+LBHOME=${5:-$LBHOMEDIR}
+# take the subscriptions of the plugin out of the MQTT gateway (not during an upgrade)
+[ -d "$LBHOME/data/plugins/.${PFOLDER}_upgrade" ] || LBHOMEDIR="$LBHOME" PYTHONUTF8=1 python3 "$LBHOME/bin/plugins/$PFOLDER/abfall.py" mqtt-clean >/dev/null 2>&1
+echo "<OK> Abfallkalender entfernt"
+exit 0

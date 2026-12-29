@@ -1,0 +1,23 @@
+{
+ "gkz": "",
+ "gemeinde": "",
+ "source": {},
+ "center": {},
+ "radius_km": 15,
+ "use_osm": true,
+ "refresh_hours": 12,
+ "reminder_hour": 18,
+ "reminder_end_hour": 9,
+ "hidden": [],
+ "mqtt_enabled": true,
+ "topic": "abfall",
+ "facilities": [],
+ "udp_enabled": false,
+ "udp_ms": "1",
+ "udp_port": 0,
+ "udp_prefix": "",
+ "hours_update": "weekly",
+ "view_key": "",
+ "view_disabled": false,
+ "loglevel": "INFO"
+}

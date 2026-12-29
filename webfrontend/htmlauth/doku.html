@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>Abfallkalender – Doku</title>
+<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:20px auto;padding:0 14px;line-height:1.5;color:#1f2933}code{background:#f1f3f5;padding:1px 5px;border-radius:4px}table{border-collapse:collapse}td,th{border-bottom:1px solid #e5e7eb;padding:4px 10px;text-align:left}</style>
+</head><body>
+<h1>Abfallkalender – Dokumentation</h1>
+<h2>Datenquellen</h2>
+<ul>
+<li>Gemeinden: Statistik Austria Gemeindeverzeichnis (CC BY 4.0), Wikidata. Abfuhrtermine: GEM2GO-Seiten der Gemeinden, OÖ Umweltverbände (alle Bezirke außer Linz und Steyr, mit Abholrhythmus), Burgenländischer Müllverband, NÖ Umweltverbände (15 Verbände), Stadt Salzburg, Innsbruck, Abfallverband Schwechat, zerowaste.io (Vorarlberg) oder ein iCal-Link.</li>
+<li>Umkreis: altstoffsammelzentrum.at (Oberösterreich), OpenStreetMap (© OpenStreetMap-Mitwirkende, ODbL), Gemeinde-Seiten. Adresssuche: OpenStreetMap Nominatim.</li>
+<li>Outlook: <code>api.php?format=ics&amp;download=1</code> (Datei), <code>webcal://…/api.php?format=ics</code> (Abo); <code>&amp;arten=restabfall,bioabfall</code>, <code>&amp;erinnerung=18</code> (0 = keine).</li>
+<li>Abfuhrtermine: GEM2GO-Müllabfrage der Gemeinde (<code>/system/web/kalender.aspx</code>), alle 12 h.</li>
+<li>ASZ Region Ried und ASZ Eberschwang: altstoffsammelzentrum.at (Zeiten + Sonderhinweise, z. B. Feiertags-Schließungen).</li>
+<li>Kompostieranlage Eberschwang: eberschwang.at (Zeiten, Saison, Sonderöffnungszeiten). Kompostieranlage Hohenzell/Hilprechting: hohenzell.at.</li>
+<li>Öffnungszeiten werden wöchentlich oder monatlich neu gelesen (Reiter „Öffnungszeiten“); eigene Zeiten sind möglich.</li>
+<li>Geteilte Ansicht ohne Anmeldung: <code>/plugins/abfallkalender/view.php?k=…</code> (Link im Reiter „Übersicht“ kopieren). Für den Loxone-Baustein „Webseite“: <code>&amp;ansicht=kompakt</code>, optional <code>&amp;ort=arbeit</code>.</li>
+</ul>
+<h2>Werte</h2>
+<table>
+<tr><th>Name</th><th>Bedeutung</th></tr>
+<tr><td><code>&lt;art&gt;_tage</code></td><td>Tage bis zur nächsten Abfuhr (0 = heute, -1 = keine Termine veröffentlicht)</td></tr>
+<tr><td><code>&lt;art&gt;_heute</code>, <code>_morgen</code></td><td>1/0</td></tr>
+<tr><td><code>&lt;art&gt;_erinnerung</code></td><td>1 am Vortag ab 18 Uhr bis 9 Uhr am Abfuhrtag (einstellbar)</td></tr>
+<tr><td><code>&lt;art&gt;_datum</code>, <code>_wochentag</code>, <code>_danach</code></td><td>Texte</td></tr>
+<tr><td><code>&lt;art&gt;_lox</code></td><td>Datum als Loxone-Zeitwert (Sekunden seit 1.1.2009)</td></tr>
+<tr><td><code>naechste_tage</code>, <code>naechste_text</code>, <code>morgen_text</code>, <code>heute_text</code></td><td>nächste Abfuhr gesamt</td></tr>
+<tr><td><code>veraltet</code></td><td>1 = seit 3 Tagen kein erfolgreicher Abruf der Termine</td></tr>
+<tr><td><code>erinnerung_gesamt</code>, <code>erinnerung_text</code></td><td>irgendeine Erinnerung aktiv / welche</td></tr>
+<tr><td><code>&lt;anlage&gt;_offen</code></td><td>1 = jetzt geöffnet (asz_ried, asz_eberschwang, kompost_eberschwang, kompost_hohenzell)</td></tr>
+<tr><td><code>&lt;anlage&gt;_text</code>, <code>_heute</code>, <code>_naechste</code>, <code>_hinweis</code></td><td>Texte, z. B. „geöffnet bis 17:30“</td></tr>
+<tr><td><code>&lt;anlage&gt;_naechste_lox</code></td><td>nächste Öffnung als Loxone-Zeitwert</td></tr>
+<tr><td><code>ort_&lt;standort&gt;_offen</code>, <code>_asz_offen</code>, <code>_kompost_offen</code>, <code>_anlagen</code></td><td>pro Standort (zuhause, arbeit, schule …): Anzahl jetzt geöffneter Anlagen im Radius bzw. aller Anlagen</td></tr>
+<tr><td><code>&lt;wert&gt;_ort_&lt;standort&gt;</code></td><td>Abfuhrtermine weiterer Orte, z. B. <code>restabfall_tage_ort_arbeit</code>, <code>naechste_text_ort_arbeit</code> (MQTT: <code>abfall/ort_arbeit/restabfall/tage</code>)</td></tr>
+<tr><td><code>ort_&lt;standort&gt;_text</code></td><td>z. B. „ASZ Ried bis 17:30 (1,2 km)“ oder „nichts geöffnet – als Nächstes …“</td></tr>
+</table>
+<h2>Schnittstellen</h2>
+<ul>
+<li>Loxone virtueller HTTP-Eingang: <code>/plugins/abfallkalender/api.php?format=loxone</code>, Befehlserkennung <code>name=\v</code></li>
+<li>Loxone virtueller UDP-Eingang: ein Paket je Zahlenwert <code>name=wert</code> (optional mit Präfix), bei Änderung sofort, stündlich alles. Befehlserkennung <code>name=\v</code>. Doppelte Ports werden gewarnt.</li>
+<li>Einzelwert als Text: <code>api.php?get=morgen_text</code></li>
+<li>JSON: <code>api.php?format=json</code> · iCal-Abo: <code>api.php?format=ics</code></li>
+<li>MQTT: <code>abfall/&lt;art&gt;/&lt;wert&gt;</code>, <code>abfall/&lt;anlage&gt;/&lt;wert&gt;</code>, <code>abfall/&lt;wert&gt;</code> (retained)</li>
+<li>MQTT-Gateway des LoxBerry (Reiter „Loxone &amp; MQTT“): „Alles“ oder „Auswahl“ abonnieren – nach Ort, Abfuhrterminen und Anlagen gegliedert.
+    Die Abonnements werden in beide Richtungen mit dem Gateway abgeglichen (V1: <code>abfall/#</code>, V2: jeder Wert einzeln, fremde Einträge bleiben).
+    Der Weg in den Miniserver (UDP oder HTTP) wird aus dem Gateway gelesen. 📋 kopiert den Namen des virtuellen Eingangs (HTTP, z. B. <code>abfall_restabfall_tage</code>)
+    bzw. die Befehlserkennung (UDP, z. B. <code>MQTT:\iabfall/restabfall/tage=\i\v</code>); für UDP gibt es die Vorlage <code>VIU_Abfallkalender_MQTT.xml</code>.</li>
+</ul>
+</body></html>

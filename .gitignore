@@ -1,0 +1,9 @@
+dist/
+__pycache__/
+*.pyc
+*.tmp
+Thumbs.db
+.vscode/
+tools/data/
+# saved pages of the own municipality: not public
+tests/
