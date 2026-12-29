@@ -55,8 +55,11 @@ def search(q, limit=20):
         return []
     if re.fullmatch(r"\d{4}", q):
         hits = [g for g in gemeinden() if q in g["p"]]
-        hits.sort(key=lambda g: (g["p"][0] != q, g["n"]))
-        return [describe(g) for g in hits[:limit]]
+        # several municipalities share a postcode: the town it is named after first (4910: Ried, not Aurolzmünster)
+        rank = lambda d: 0 if d["magistrat"] else next((i for i, w in enumerate(("Stadt", "Markt"), 1) if w in d["status"]), 3)  # noqa: E731
+        found = [describe(g) for g in hits]
+        found.sort(key=lambda d: (d["plz"][0] != q, rank(d), d["name"]))
+        return found[:limit]
     if re.fullmatch(r"\d{5}", q):
         return [describe(g) for g in gemeinden() if g["k"] == q]
     nq = norm(q)

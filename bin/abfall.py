@@ -12,7 +12,7 @@
   abfall.py set-place --gkz=K    choose the municipality (centre = municipality centre)
   abfall.py set-source --json=S  choose the source of the dates
   abfall.py geocode --q=ADDRESS  coordinates of an address (OpenStreetMap Nominatim)
-  abfall.py set-center --lat --lon --label --mode   centre of the radius search; set-radius --km=N
+  abfall.py set-center [--loc] --lat --lon --label --mode   centre of the radius search; set-radius --km=N
   abfall.py set-location --json=L / delete-location --id=I   more locations (work, school ...) with own radius
   abfall.py mail-send [--to=A] / mail-settings --json=M / mail-status   calendar by e-mail (LoxBerry mail server)
   abfall.py discover             search ASZ/composting plants in the radius now
@@ -971,12 +971,79 @@ def clean_source(src):
     raise ValueError("Unbekannte Quelle")
 
 
+def centre_of(g):
+    return {"lat": g["lat"], "lon": g["lon"], "label": "Ortsmitte " + g["name"], "mode": "gemeinde"}
+
+
 def place_changes(cfg, g):
-    """config changes for the chosen municipality of the home location"""
+    """config changes for the chosen municipality of the home location; the radius search follows the pickup address"""
     out = {"gkz": g["gkz"], "gemeinde": g["name"]}
-    if g["lat"] is not None and ((cfg.get("center") or {}).get("mode", "gemeinde") == "gemeinde" or not center(cfg)):
-        out["center"] = {"lat": g["lat"], "lon": g["lon"], "label": "Ortsmitte " + g["name"], "mode": "gemeinde"}
+    if g["lat"] is not None and (cfg.get("gkz") != g["gkz"] or not center(cfg)):
+        out["center"] = centre_of(g)
     return out
+
+
+def check_point(lat, lon):
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        raise ValueError("Ungültige Koordinaten") from None
+    if not (46.3 <= lat <= 49.1 and 9.4 <= lon <= 17.2):
+        raise ValueError("Die Koordinaten liegen nicht in Österreich")
+    return round(lat, 6), round(lon, 6)
+
+
+def put_location(cfg, loc):
+    """add (no id) or change a further location. The municipality of the pickups also gives the centre of the radius search
+    unless coordinates are passed. -> (locations, id, municipality changed); the caller saves"""
+    lst = [dict(x) for x in (cfg.get("locations") or []) if isinstance(x, dict)]
+    lid = str(loc.get("id") or "")
+    cur = next((x for x in lst if x.get("id") == lid), None) if lid else None
+    if lid and cur is None:
+        raise ValueError("Ort unbekannt")
+    name = str(loc.get("name") or (cur or {}).get("name") or "").strip()[:40]
+    if not name:
+        raise ValueError("Bitte einen Namen angeben (z. B. Arbeit, Schule)")
+    try:
+        km = max(1, min(100, int(float(loc.get("radius_km") or (cur or {}).get("radius_km") or min(10, float(cfg.get("radius_km") or 10))))))
+    except (TypeError, ValueError):
+        raise ValueError("Ungültiger Umkreis") from None
+    point = check_point(loc.get("lat"), loc.get("lon")) if loc.get("lat") not in (None, "") else None
+    g = places.describe(places.by_gkz(loc.get("gkz"))) if loc.get("gkz") else None
+    if loc.get("gkz") and not g:
+        raise ValueError("Gemeinde unbekannt")
+    if not g and point and not (cur or {}).get("gkz"):
+        g = places.nearest_gemeinde(*point)
+    if cur is None:
+        if not g:
+            raise ValueError("Bitte einen Ort aus der Liste wählen")
+        if len(lst) >= MAX_LOCATIONS:
+            raise ValueError("Höchstens %d weitere Orte" % MAX_LOCATIONS)
+        base_id = gem2go.slugify(name)[:20] or "ort"
+        lid, i = base_id, 2
+        while lid == "zuhause" or any(x.get("id") == lid for x in lst):
+            lid, i = "%s_%d" % (base_id, i), i + 1
+        cur = {"id": lid}
+        lst.append(cur)
+    cur.update(name=name, radius_km=km)
+    changed = bool(g and g["gkz"] != cur.get("gkz"))
+    if changed:
+        cur.update(gkz=g["gkz"], gemeinde=g["name"], source={})      # another municipality: the old source does not fit
+    if point:
+        cur.update(lat=point[0], lon=point[1], label=str(loc.get("label") or "")[:200])
+    elif g and g["lat"] is not None and (changed or cur.get("lat") is None):
+        c = centre_of(g)
+        cur.update(lat=c["lat"], lon=c["lon"], label=c["label"])
+    if cur.get("lat") is None:
+        raise ValueError("Für diese Gemeinde fehlen die Koordinaten")
+    return lst, lid, changed
+
+
+def drop_events(lid):
+    try:
+        os.remove(events_path(lid))
+    except OSError:
+        pass
 
 
 def arg(name, default=None):
@@ -1047,7 +1114,7 @@ def update_all(cfg, force_fetch=False, force_publish=False, reason="cron", force
     for p in pickup_places(cfg, all_locations=True):
         d = read_json(p["path"], {}) or {} if p["source"] else {}
         plist.append({"id": p["id"], "name": p["name"], "gkz": p["gkz"], "gemeinde": p["gemeinde"],
-                      "source": {k: p["source"].get(k, "") for k in ("type", "label")} if p["source"] else {},
+                      "source": {k: p["source"].get(k, "") for k in ("type", "label", "provider_name")} if p["source"] else {},
                       "suffix": "" if p["id"] == "zuhause" else "_ort_" + p["id"],
                       "events_file": os.path.basename(p["path"]), "error": d.get("error") or "", "fetched": d.get("fetched")})
     write_json(VALUES, {"ts": time.time(), "slugs": slugs, "values": vals, "topics": mqtt_topics(cfg, vals, slugs),
@@ -1154,49 +1221,56 @@ def main():
         if not evs:
             out({"ok": False, "error": "Die Quelle liefert keine kommenden Termine"})
             return 1
-        lid = arg("loc", "zuhause") or "zuhause"
+        new = arg("new") == "1"
+        lid = "" if new else arg("loc", "zuhause") or "zuhause"
         if lid == "zuhause":
             g = places.describe(places.by_gkz(arg("gkz"))) if arg("gkz") else None      # address panel: place and source in one step
             cfg = save_config(dict(place_changes(cfg, g) if g and g["gkz"] != cfg.get("gkz") else {}, source=src))
             fetched, vals, _ = update_all(cfg, force_fetch=True, force_publish=True, reason="Quelle gewählt", background=True)
             ok, err = bool(fetched and fetched[0]), "" if fetched and fetched[0] else (fetched or ("", ""))[1]
         else:
-            lst = [x for x in (cfg.get("locations") or []) if isinstance(x, dict)]
-            loc = next((x for x in lst if x.get("id") == lid), None)
-            if not loc:
-                out({"ok": False, "error": "Standort unbekannt"})
+            try:
+                lst, lid, changed = put_location(cfg, {"id": lid, "name": arg("name"), "gkz": arg("gkz")})
+            except ValueError as e:
+                out({"ok": False, "error": str(e)})
                 return 1
-            loc["source"] = src
+            if changed:
+                drop_events(lid)
+            next(x for x in lst if x["id"] == lid)["source"] = src
             cfg = save_config({"locations": lst})
             p = place_by_id(cfg, lid)
             ok, info = refresh(cfg, "Quelle gewählt", place=p)
             err = "" if ok else info
-            update_all(cfg, force_publish=True, reason="Quelle gewählt")
-        out({"ok": ok, "count": len(evs), "types": sorted({e["name"] for e in evs}), "error": err})
+            update_all(cfg, force_publish=True, reason="Quelle gewählt", background=True)
+        out({"ok": ok, "loc": lid, "count": len(evs), "types": sorted({e["name"] for e in evs}), "error": err})
     elif cmd == "geocode":
         try:
             out({"ok": True, "results": places.geocode_places(arg("q", ""))})
         except Exception as e:  # noqa: BLE001
             out({"ok": False, "error": "Adresssuche (OpenStreetMap) fehlgeschlagen: %s" % e})
     elif cmd == "set-center":
-        mode = arg("mode", "manual")
-        if mode == "gemeinde":
-            g = places.describe(places.by_gkz(cfg.get("gkz")))
-            if not g or g["lat"] is None:
-                out({"ok": False, "error": "Keine Gemeinde gewählt"})
-                return 1
-            c = {"lat": g["lat"], "lon": g["lon"], "label": "Ortsmitte " + g["name"], "mode": "gemeinde"}
-        else:
-            try:
-                lat, lon = float(arg("lat")), float(arg("lon"))
-            except (TypeError, ValueError):
-                out({"ok": False, "error": "Ungültige Koordinaten"})
-                return 1
-            if not (46.3 <= lat <= 49.1 and 9.4 <= lon <= 17.2):
-                out({"ok": False, "error": "Die Koordinaten liegen nicht in Österreich"})
-                return 1
-            c = {"lat": round(lat, 6), "lon": round(lon, 6), "label": (arg("label", "") or "")[:200], "mode": "address" if mode == "address" else "manual"}
-        cfg = save_config({"center": c})
+        mode, lid = arg("mode", "manual"), arg("loc", "zuhause") or "zuhause"
+        p = place_by_id(cfg, lid)
+        if not p:
+            out({"ok": False, "error": "Ort unbekannt"})
+            return 1
+        try:
+            if mode == "gemeinde":
+                g = places.describe(places.by_gkz(p["gkz"]))
+                if not g or g["lat"] is None:
+                    raise ValueError("Keine Gemeinde gewählt")
+                c = centre_of(g)
+            else:
+                lat, lon = check_point(arg("lat"), arg("lon"))
+                c = {"lat": lat, "lon": lon, "label": (arg("label", "") or "")[:200], "mode": "address" if mode == "address" else "manual"}
+            if lid == "zuhause":
+                changes = {"center": c}
+            else:
+                changes = {"locations": put_location(cfg, {"id": lid, "lat": c["lat"], "lon": c["lon"], "label": c["label"]})[0]}
+        except ValueError as e:
+            out({"ok": False, "error": str(e)})
+            return 1
+        cfg = save_config(changes)
         update_all(cfg, reason="Mittelpunkt", background=True)
         out({"ok": True, "center": c, "count": len(facility_list(cfg))})
     elif cmd == "mail-send":
@@ -1227,64 +1301,32 @@ def main():
     elif cmd == "set-location":
         try:
             loc = json.loads(arg("json", "") or "{}")
-            name = str(loc.get("name") or "").strip()[:40]
-            if not name:
-                raise ValueError("Bitte einen Namen angeben (z. B. Arbeit, Schule)")
-            km = max(1, min(100, int(float(loc.get("radius_km") or cfg.get("radius_km") or 15))))
+            lid = loc.get("id")
+            if lid == "zuhause":
+                name = str(loc.get("name") or "").strip()[:40]
+                if not name:
+                    raise ValueError("Bitte einen Namen angeben")
+                changes = {"home_name": name, "radius_km": max(1, min(100, int(float(loc.get("radius_km") or cfg.get("radius_km") or 15))))}
+            else:
+                lst, lid, changed = put_location(cfg, loc)
+                if changed:
+                    drop_events(lid)
+                changes = {"locations": lst}
         except (ValueError, TypeError) as e:
-            out({"ok": False, "error": str(e) or "Ungültiger Standort"})
+            out({"ok": False, "error": str(e) or "Ungültiger Ort"})
             return 1
-        if loc.get("id") == "zuhause":
-            cfg = save_config({"home_name": name, "radius_km": km})
-        else:
-            try:
-                lat, lon = float(loc["lat"]), float(loc["lon"])
-            except (KeyError, TypeError, ValueError):
-                out({"ok": False, "error": "Bitte den Ort über die Adresssuche oder mit Koordinaten festlegen"})
-                return 1
-            if not (46.3 <= lat <= 49.1 and 9.4 <= lon <= 17.2):
-                out({"ok": False, "error": "Der Standort liegt nicht in Österreich"})
-                return 1
-            lst = [x for x in (cfg.get("locations") or []) if isinstance(x, dict)]
-            lid = str(loc.get("id") or "")
-            if lid and not any(x.get("id") == lid for x in lst):
-                lid = ""
-            if not lid:
-                if len(lst) >= MAX_LOCATIONS:
-                    out({"ok": False, "error": "Höchstens %d weitere Standorte" % MAX_LOCATIONS})
-                    return 1
-                base_id = gem2go.slugify(name)[:20] or "ort"
-                lid, i = base_id, 2
-                while lid == "zuhause" or any(x.get("id") == lid for x in lst):
-                    lid, i = "%s_%d" % (base_id, i), i + 1
-                lst.append({"id": lid})
-            g = places.describe(places.by_gkz(loc.get("gkz"))) if loc.get("gkz") else None
-            if not g and not loc.get("gkz"):
-                g = places.nearest_gemeinde(lat, lon)        # address/coordinates: municipality of the point
-            for x in lst:
-                if x.get("id") == lid:
-                    x.update(name=name, lat=round(lat, 6), lon=round(lon, 6), label=str(loc.get("label") or "")[:200], radius_km=km)
-                    if g and g["gkz"] != x.get("gkz"):
-                        x.update(gkz=g["gkz"], gemeinde=g["name"], source={})   # another municipality: choose the source again
-                        try:
-                            os.remove(events_path(lid))
-                        except OSError:
-                            pass
-            cfg = save_config({"locations": lst})
-        update_all(cfg, reason="Standort", background=True)
-        out({"ok": True, "id": loc.get("id") or lid})
+        cfg = save_config(changes)
+        update_all(cfg, reason="Ort", background=True)
+        out({"ok": True, "id": lid})
     elif cmd == "delete-location":
         lid = arg("id", "")
         lst = [x for x in (cfg.get("locations") or []) if isinstance(x, dict) and x.get("id") != lid]
         if len(lst) == len(cfg.get("locations") or []):
-            out({"ok": False, "error": "Standort unbekannt"})
+            out({"ok": False, "error": "Ort unbekannt"})
             return 1
         cfg = save_config({"locations": lst})
-        try:
-            os.remove(events_path(lid))
-        except OSError:
-            pass
-        update_all(cfg, reason="Standort gelöscht", background=True)
+        drop_events(lid)
+        update_all(cfg, reason="Ort gelöscht", background=True)
         out({"ok": True})
     elif cmd == "set-radius":
         try:

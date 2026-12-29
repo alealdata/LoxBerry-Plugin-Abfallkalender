@@ -102,12 +102,18 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
 
-  // where: id of the location, or { loc, gkz } from the address panel (gkz: municipality that is saved together with the source)
-  const locId = (where) => (where && where.loc) || (typeof where === 'string' && where) || 'zuhause';
-  const savedSource = (where) => AK_SRCS[locId(where)] || {};
+  // where: { loc, gkz, isNew, name() } from the address panel; the municipality is saved together with the source
+  const savedSource = (where) => (where.isNew ? {} : AK_SRCS[where.loc] || {});
+  const showPlace = (id) => { try { localStorage.setItem('ak_ort', id); } catch (e) { /* private mode */ } };
   async function useSource(src, btn, where) {
-    const j = await post('set_source', { source: JSON.stringify(src), loc: locId(where), gkz: (where && where.gkz) || '' }, btn);
-    if (j.ok) { toast('Gespeichert – ' + j.count + ' Termine (' + (j.types || []).join(', ') + ')'); reload(); }
+    const data = { source: JSON.stringify(src), loc: where.loc, gkz: where.gkz || '' };
+    if (where.isNew) {
+      const name = where.name();
+      if (!name) return;
+      Object.assign(data, { new: '1', name });
+    }
+    const j = await post('set_source', data, btn);
+    if (j.ok) { toast('Gespeichert – ' + j.count + ' Termine (' + (j.types || []).join(', ') + ')'); showPlace(j.loc || where.loc); reload(); }
   }
 
   // text field with suggestions; items: [{ name, ... }], onPick(item or null) when the choice changes
@@ -151,33 +157,6 @@
       + '<div class="ak-row fields"></div><div class="extra"></div><div><button type="button" data-role="none" class="ak-btn ak-primary" disabled>Speichern &amp; Termine laden</button></div></div>');
     fields.forEach((f) => box.querySelector('.fields').appendChild(f.node));
     return { box, extra: box.querySelector('.extra'), btn: box.querySelector('button') };
-  }
-
-  // municipality search
-  const gq = $('ak-gem-q');
-  if (gq) {
-    let tm = null, seq = 0;
-    gq.addEventListener('input', () => {
-      clearTimeout(tm);
-      tm = setTimeout(async () => {
-        const q = gq.value.trim();
-        const out = $('ak-gem-results');
-        if (q.length < 2) { out.innerHTML = ''; return; }
-        const my = ++seq;
-        const j = await post('gemeinde_search', { q });
-        if (my !== seq || !j.ok) return;
-        out.innerHTML = j.results.length ? '' : '<p class="ak-sub">Keine Gemeinde gefunden.</p>';
-        j.results.forEach((g) => {
-          const b = el('<button type="button" class="ak-result" data-role="none"><strong>' + esc(g.name) + '</strong> <span class="ak-sub">' + esc(g.status) + ', '
-            + esc(g.state) + ' · PLZ ' + esc(g.plz.slice(0, 3).join(', ')) + (g.plz.length > 3 ? ' …' : '') + '</span></button>');
-          b.addEventListener('click', async () => {
-            const r = await post('set_place', { gkz: g.gkz }, b);
-            if (r.ok) { toast(g.name + ' gewählt – jetzt die Quelle suchen'); reload(); }
-          });
-          out.appendChild(b);
-        });
-      }, 300);
-    });
   }
 
   // GEM2GO Müllabfrage: street + house number
@@ -368,24 +347,45 @@
     (j.errors || []).filter((x) => /verb[aä]nd|umwelt|^GV|^GAU|Salzburg|Innsbruck/i.test(x)).forEach((x) => out.appendChild(el('<div class="ak-msg ak-err">' + esc(x) + '</div>')));
     if (!(j.candidates || []).length && !(j.ical || []).length) {
       let html = '<div class="ak-msg">Auf der Website der Gemeinde' + (j.website ? ' (<a href="' + esc(j.website) + '" target="_blank" rel="noopener">' + esc(j.website) + '</a>)' : '')
-        + ' wurde keine automatisch lesbare Terminliste gefunden. Bitte dort nach einem Kalender zum Abonnieren („iCal“, „webcal“, „Kalender-Abo“) suchen und die Adresse unter „Ort &amp; Quelle“ bei „Adresse selbst eingeben“ einfügen.';
+        + ' wurde keine automatisch lesbare Terminliste gefunden. Bitte dort nach einem Kalender zum Abonnieren („iCal“, „webcal“, „Kalender-Abo“) suchen und die Adresse unten bei „Eigener Kalender-Link“ einfügen.';
       if ((j.pages || []).length) html += '<br>Abfallseiten der Gemeinde: ' + j.pages.map((p) => '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.label || p.url) + '</a>').join(' · ');
       out.appendChild(el(html + '</div>'));
     }
   }
 
-  // overview: address panel per place
+  // address panel: one per place, and one for a new place (overview and tab "Orte")
   document.querySelectorAll('.ak-addr').forEach((box) => {
-    const loc = box.dataset.loc, form = box.querySelector('.ak-addr-form'), out = box.querySelector('.ak-addr-src');
-    const g = box.querySelector('.g'), res = box.querySelector('.ak-results'), open = box.querySelector('[data-act=open]');
-    let seq = 0, tm = null;
-    const load = async (gkz) => {
-      const my = ++seq;
+    const loc = box.dataset.loc, isNew = loc === '';
+    const q = (c) => box.querySelector(c);
+    const form = q('.ak-addr-form'), out = q('.ak-addr-src'), g = q('.g'), res = q('.ak-results'), open = q('[data-act=open]');
+    const own = q('.ak-own'), ownOut = q('.ak-own-out'), only = q('[data-act=only]'), nameField = q('.n');
+    let seq = 0, tm = null, gkz = '';
+    const name = () => {
+      const n = nameField.value.trim();
+      nameField.classList.toggle('ak-bad', !n);
+      if (!n) { toast('Bitte einen Namen angeben, z. B. Arbeit', true); nameField.focus(); }
+      return n;
+    };
+    const where = () => ({ loc, gkz, isNew, name });
+    const clear = () => {
+      seq++;                                           // a running search belongs to the old place
+      gkz = '';
+      out.innerHTML = '';
+      ownOut.innerHTML = '';
+      own.hidden = true;
+      if (only) only.hidden = true;
+    };
+    const load = async (id) => {
+      clear();
+      gkz = id;
+      const my = seq;
+      own.hidden = false;
+      if (only) only.hidden = false;
       out.innerHTML = '<p class="ak-sub">Quellen werden gesucht …</p>';
-      const j = await post('detect', loc === 'zuhause' ? { gkz } : { loc });
+      const j = await post('detect', { gkz });
       if (my !== seq) return;
       out.innerHTML = '';
-      if (j.ok) renderCandidates(out, j, { loc, gkz: loc === 'zuhause' ? gkz : '' }, true);
+      if (j.ok) renderCandidates(out, j, where(), true);
     };
     if (open) open.addEventListener('click', () => {
       form.hidden = false;
@@ -393,16 +393,15 @@
       if (box.dataset.gkz) load(box.dataset.gkz);
     });
     else if (box.dataset.gkz) load(box.dataset.gkz);
-    if (g) g.addEventListener('focus', () => g.select());
-    if (g) g.addEventListener('input', () => {
+    g.addEventListener('focus', () => g.select());
+    g.addEventListener('input', () => {
       clearTimeout(tm);
-      seq++;                                           // a running search belongs to the old place
-      out.innerHTML = '';
+      clear();
       tm = setTimeout(async () => {
-        const q = g.value.trim(), my = ++seq;
+        const text = g.value.trim(), my = ++seq;
         res.innerHTML = '';
-        if (q.length < 2) return;
-        const j = await post('gemeinde_search', { q });
+        if (text.length < 2) return;
+        const j = await post('gemeinde_search', { q: text });
         if (my !== seq || !j.ok) return;
         if (!j.results.length) res.innerHTML = '<p class="ak-sub">Keine Gemeinde gefunden.</p>';
         j.results.slice(0, 8).forEach((x) => {
@@ -412,155 +411,68 @@
         });
       }, 300);
     });
-  });
-
-  const dt = $('ak-detect');
-  if (dt) dt.addEventListener('click', async () => {
-    const out = $('ak-detect-out');
-    out.innerHTML = '<p class="ak-sub">Suche auf der Website der Gemeinde und beim Umweltverband … (bis zu einer halben Minute)</p>';
-    const j = await post('detect', {}, dt);
-    if (!j.ok) { out.innerHTML = ''; return; }
-    renderCandidates(out, j);
-  });
-  const pr = $('ak-probe');
-  if (pr) pr.addEventListener('click', async () => {
-    const out = $('ak-probe-out');
-    const j = await post('probe_url', { url: $('ak-probe-url').value.trim() }, pr);
-    if (!j.ok) { out.innerHTML = ''; return; }
-    if (j.kind === 'links') renderCandidates(out, { candidates: [], ical: j.ical });
-    else renderCandidates(out, { candidates: [j], ical: [] });
-  });
-
-  // centre of the radius search
-  const cg = $('ak-center-gem');
-  if (cg) cg.addEventListener('click', async () => {
-    const j = await post('set_center', { mode: 'gemeinde' }, cg);
-    if (j.ok) { toast('Mittelpunkt: ' + j.center.label + ' – Suche läuft im Hintergrund'); reload(); }
-  });
-  const gb = $('ak-geo');
-  if (gb) gb.addEventListener('click', async () => {
-    const out = $('ak-geo-out');
-    const j = await post('geocode', { q: $('ak-geo-q').value.trim() }, gb);
-    if (!j.ok) return;
-    out.innerHTML = j.results.length ? '' : '<p class="ak-sub">Nichts gefunden.</p>';
-    j.results.forEach((r) => {
-      const b = el('<button type="button" class="ak-result" data-role="none">' + esc(r.label) + (r.warn ? ' <span class="ak-warn">⚠ ' + esc(r.warn) + '</span>' : '') + (r.gemeinde && r.match !== 'centre' ? ' <span class="ak-sub">Gemeinde ' + esc(r.gemeinde) + '</span>' : '') + '</button>');
-      b.addEventListener('click', async () => {
-        const k = await post('set_center', { mode: 'address', lat: r.lat, lon: r.lon, label: r.label }, b);
-        if (k.ok) { toast('Mittelpunkt gesetzt – Suche läuft im Hintergrund'); reload(); }
-      });
-      out.appendChild(b);
+    const pb = q('[data-act=probe]');
+    pb.addEventListener('click', async () => {
+      const my = seq;
+      const j = await post('probe_url', { url: q('.u').value.trim() }, pb);
+      if (my !== seq) return;
+      ownOut.innerHTML = '';
+      if (j.ok) renderCandidates(ownOut, j.kind === 'links' ? { candidates: [], ical: j.ical } : { candidates: [j], ical: [] }, where());
+    });
+    if (only) only.addEventListener('click', async () => {
+      const n = name();
+      if (!n) return;
+      const j = await post('set_location', { name: n, gkz }, only);
+      if (j.ok) { toast('Ort hinzugefügt – Anlagen werden im Hintergrund gesucht'); showPlace(j.id); reload(); }
     });
   });
-  const cm = $('ak-center-manual');
-  if (cm) cm.addEventListener('click', async () => {
-    const lat = $('ak-lat').value.trim().replace(',', '.'), lon = $('ak-lon').value.trim().replace(',', '.');
-    const j = await post('set_center', { mode: 'manual', lat, lon, label: 'Koordinaten ' + lat + ', ' + lon }, cm);
-    if (j.ok) { toast('Mittelpunkt gesetzt'); reload(); }
+
+  const ap = $('ak-add-place');
+  if (ap) ap.addEventListener('click', () => {
+    const box = $('ak-new-place');
+    box.hidden = !box.hidden;
+    ap.setAttribute('aria-expanded', String(!box.hidden));
+    if (!box.hidden) box.querySelector('.n').focus();
   });
 
   // ?tab=place&loc=<id>: scroll to that location (no #anchor: jQuery Mobile would intercept it)
   const wantLoc = new URLSearchParams(location.search).get('loc');
   if (wantLoc && /^[a-z0-9_]{1,30}$/.test(wantLoc)) {
-    const lb = $('loc-' + wantLoc) || (wantLoc === 'zuhause' ? $('ak-home') : null);
+    const lb = $('loc-' + wantLoc);
     if (lb) setTimeout(() => { lb.scrollIntoView({ behavior: 'smooth', block: 'start' }); lb.classList.add('ak-flash'); }, 300);
   }
 
-  // home name/radius
-  const hs = $('ak-home-save');
-  if (hs) hs.addEventListener('click', async () => {
-    const box = $('ak-home');
-    const j = await post('set_location', { id: 'zuhause', name: box.querySelector('[name=name]').value.trim(), km: box.querySelector('[name=km]').value }, hs);
-    if (j.ok) { toast('Gespeichert – Suche läuft im Hintergrund'); reload(); }
-  });
-
-  // further locations (work, school ...): add, change, delete
-  document.querySelectorAll('.ak-loc-item').forEach((box) => {
-    const q = (n) => box.querySelector('[name=' + n + ']');
-    // postcode or place -> municipality centre (bundled list, no internet request)
-    const plz = q('plz');
-    if (plz) {
-      let tm = null, seq = 0;
-      plz.addEventListener('input', () => {
-        clearTimeout(tm);
-        tm = setTimeout(async () => {
-          const text = plz.value.trim();
-          const out = box.querySelector('.plz-out');
-          if (text.length < 2) { out.innerHTML = ''; return; }
-          const my = ++seq;
-          const j = await post('gemeinde_search', { q: text });
-          if (my !== seq || !j.ok) return;
-          const hits = j.results.filter((g) => g.lat !== null && g.lon !== null);
-          out.innerHTML = hits.length ? '' : '<p class="ak-sub">Keine Gemeinde gefunden.</p>';
-          hits.slice(0, 8).forEach((g) => {
-            const code = /^\d{4}$/.test(text) && g.plz.includes(text) ? text : g.plz[0];
-            const b = el('<button type="button" class="ak-result" data-role="none"><strong>' + esc(code + ' ' + g.name) + '</strong> <span class="ak-sub">'
-              + esc(g.state) + (g.magistrat ? ', Magistrat' : '') + '</span></button>');
-            b.addEventListener('click', () => {
-              q('lat').value = g.lat;
-              q('lon').value = g.lon;
-              box.dataset.label = code + ' ' + g.name;
-              box.dataset.gkz = g.gkz;
-              out.innerHTML = '';
-              plz.value = code + ' ' + g.name;
-              const sel = box.querySelector('.sel') || box.querySelector('.lbl');
-              if (sel) sel.textContent = (box.classList.contains('ak-loc-new') ? 'Gewählt: ' : '') + box.dataset.label + ' (Ortsmitte)';
-              if (!q('name').value.trim()) q('name').focus();
-            });
-            out.appendChild(b);
-          });
-        }, 300);
-      });
-    }
-    const geo = box.querySelector('[data-act=geo]');
-    if (geo) geo.addEventListener('click', async () => {
+  // tab "Orte": name, radius and position of the radius search
+  document.querySelectorAll('.ak-pcard').forEach((box) => {
+    const id = box.dataset.id, q = (n) => box.querySelector('[name=' + n + ']'), act = (n) => box.querySelector('[data-act=' + n + ']');
+    const center = async (data, btn) => {
+      const j = await post('set_center', Object.assign({ loc: id }, data), btn);
+      if (j.ok) { toast('Position gespeichert – Suche läuft im Hintergrund'); reload(); }
+    };
+    act('save').addEventListener('click', async (ev) => {
+      const j = await post('set_location', { id, name: q('name').value.trim(), km: q('km').value }, ev.target);
+      if (j.ok) { toast('Gespeichert – Suche läuft im Hintergrund'); reload(); }
+    });
+    if (act('auto')) act('auto').addEventListener('click', (ev) => center({ mode: 'gemeinde' }, ev.target));
+    if (act('coords')) act('coords').addEventListener('click', (ev) => {
+      const lat = q('lat').value.trim().replace(',', '.'), lon = q('lon').value.trim().replace(',', '.');
+      center({ mode: 'manual', lat, lon, label: 'Koordinaten ' + lat + ', ' + lon }, ev.target);
+    });
+    if (act('geo')) act('geo').addEventListener('click', async (ev) => {
       const out = box.querySelector('.geo-out');
-      const j = await post('geocode', { q: q('q').value.trim() }, geo);
+      const j = await post('geocode', { q: q('q').value.trim() }, ev.target);
       if (!j.ok) return;
       out.innerHTML = j.results.length ? '' : '<p class="ak-sub">Nichts gefunden.</p>';
       j.results.forEach((r) => {
-        const b = el('<button type="button" class="ak-result" data-role="none">' + esc(r.label) + (r.warn ? ' <span class="ak-warn">⚠ ' + esc(r.warn) + '</span>' : '') + (r.gemeinde && r.match !== 'centre' ? ' <span class="ak-sub">Gemeinde ' + esc(r.gemeinde) + '</span>' : '') + '</button>');
-        b.addEventListener('click', () => {
-          q('lat').value = r.lat;
-          q('lon').value = r.lon;
-          box.dataset.label = r.label;
-          box.dataset.gkz = r.gkz || '';
-          out.innerHTML = '';
-          const sel = box.querySelector('.sel') || box.querySelector('.lbl');
-          if (sel) sel.textContent = (box.classList.contains('ak-loc-new') ? 'Gewählt: ' : '') + box.dataset.label;
-          if (!q('name').value.trim()) q('name').focus();
-        });
+        const b = el('<button type="button" class="ak-result" data-role="none">' + esc(r.label) + (r.warn ? ' <span class="ak-warn">⚠ ' + esc(r.warn) + '</span>' : '') + '</button>');
+        b.addEventListener('click', () => center({ mode: 'address', lat: r.lat, lon: r.lon, label: r.label }, b));
         out.appendChild(b);
       });
     });
-    box.querySelector('[data-act=save]').addEventListener('click', async (ev) => {
-      const lat = q('lat').value.trim(), lon = q('lon').value.trim();
-      if (!lat || !lon) { toast('Bitte zuerst den Ort über die Adresssuche oder mit Koordinaten festlegen', true); return; }
-      const j = await post('set_location', { id: box.dataset.id || '', name: q('name').value.trim(), km: q('km').value, lat, lon, gkz: box.dataset.gkz || '',
-                                             label: box.dataset.label || ('Koordinaten ' + lat + ', ' + lon) }, ev.target);
-      if (j.ok) { toast('Standort gespeichert – Suche läuft im Hintergrund'); reload(); }
-    });
-    // pickup source of this location
-    const det = box.querySelector('[data-act=detect]');
-    if (det) det.addEventListener('click', async () => {
-      const out = box.querySelector('.detect-out');
-      out.innerHTML = '<p class="ak-sub">Suche auf der Website der Gemeinde und beim Umweltverband … (bis zu einer halben Minute)</p>';
-      const j = await post('detect', { loc: box.dataset.id }, det);
-      if (!j.ok) { out.innerHTML = ''; return; }
-      renderCandidates(out, j, box.dataset.id);
-    });
-    const prb = box.querySelector('[data-act=probe]');
-    if (prb) prb.addEventListener('click', async () => {
-      const out = box.querySelector('.detect-out');
-      const j = await post('probe_url', { url: q('probe').value.trim() }, prb);
-      if (!j.ok) { out.innerHTML = ''; return; }
-      renderCandidates(out, j.kind === 'links' ? { candidates: [], ical: j.ical } : { candidates: [j], ical: [] }, box.dataset.id);
-    });
-    const del = box.querySelector('[data-act=delete]');
-    if (del) del.addEventListener('click', async () => {
-      if (!confirm('Standort „' + q('name').value + '“ löschen?')) return;
-      const j = await post('delete_location', { id: box.dataset.id }, del);
-      if (j.ok) { toast('Standort gelöscht'); reload(); }
+    if (act('delete')) act('delete').addEventListener('click', async (ev) => {
+      if (!confirm('Ort „' + q('name').value + '“ löschen?')) return;
+      const j = await post('delete_location', { id }, ev.target);
+      if (j.ok) { toast('Ort gelöscht'); reload(); }
     });
   });
 

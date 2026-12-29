@@ -59,8 +59,8 @@ function akv_data() {
                                                       'events_file' => $lid === 'zuhause' ? 'events.json' : 'events_' . $lid . '.json');
         if ($lid === 'zuhause') {                  // home: the source of the main settings
             $p['source'] = !empty($cfg['source']) ? $cfg['source'] : (isset($p['source']) ? $p['source'] : array());
-            if (empty($p['gemeinde']) && !empty($cfg['gemeinde'])) $p['gemeinde'] = $cfg['gemeinde'];
-            if (empty($p['gkz']) && !empty($cfg['gkz'])) $p['gkz'] = $cfg['gkz'];
+            if (!empty($cfg['gemeinde']) && !empty($cfg['gemeinde'])) $p['gemeinde'] = $cfg['gemeinde'];
+            if (!empty($cfg['gkz'])) $p['gkz'] = $cfg['gkz'];
         }
         $p['name'] = $lname;
         $ev = !empty($p['source']) ? akv_json(LBPDATADIR . '/' . basename($p['events_file'])) : array();
@@ -144,23 +144,28 @@ function akv_next_list($p, $hidden, $max = 8) {
     echo '</ul>';
 }
 
-// address panel of the plugin page (filled by ui.js); never on the shared view
+// address panel of the plugin page (filled by ui.js); never on the shared view. $lid '' = new place
 function akv_address_panel($lid, $p) {
     $names = array('gem2go' => 'GEM2GO (Gemeinde-Website)', 'zerowaste' => 'zerowaste.io', 'ooeuv' => 'ooe-umweltverbaende.at', 'ical' => 'iCal-Kalender');
     $s = !empty($p['source']) ? $p['source'] : array();
-    $home = $lid === 'zuhause';
-    echo '<aside class="ak-panel ak-form ak-addr" data-loc="' . akv_h($lid) . '" data-gkz="' . akv_h($p['gkz']) . '">'
-       . '<div class="ak-panel-h"><h3>Adresse</h3>' . ($p['gemeinde'] !== '' ? '<span class="ak-pill">' . akv_h($p['gemeinde']) . '</span>' : '') . '</div>';
-    if ($s) echo '<div class="ak-saved"><span class="ak-sub">Gespeichert</span><strong>' . akv_h((!empty($s['label']) ? $s['label'] : 'Abfuhrtermine') . ($p['gemeinde'] !== '' ? ', ' . $p['gemeinde'] : '')) . '</strong>'
+    $new = $lid === '';
+    echo '<aside class="ak-panel ak-form ak-addr' . ($new ? ' ak-addr-new' : '') . '" data-loc="' . akv_h($lid) . '" data-gkz="' . akv_h($p['gkz']) . '">'
+       . '<div class="ak-panel-h"><h3>' . ($new ? 'Ort hinzufügen' : 'Adresse') . '</h3>' . ($p['gemeinde'] !== '' ? '<span class="ak-pill">' . akv_h($p['gemeinde']) . '</span>' : '') . '</div>';
+    if ($s) echo '<div class="ak-saved"><span class="ak-sub">Gespeichert</span><strong>' . akv_h((!empty($s['label']) ? $s['label'] : 'Abfuhrtermine') . ($p['gemeinde'] !== '' && (empty($s['label']) || $s['label'] !== $p['gemeinde']) ? ', ' . $p['gemeinde'] : '')) . '</strong>'
        . '<span class="ak-sub">Quelle: ' . akv_h(!empty($s['provider_name']) ? $s['provider_name'] : (isset($s['type'], $names[$s['type']]) ? $names[$s['type']] : '')) . '</span></div>';
     // other places: only on request, a place may well do without pickup dates
-    $closed = $s || (!$home && $p['gkz'] !== '');
+    $closed = $s || ($lid !== 'zuhause' && !$new && $p['gkz'] !== '');
     if ($closed) echo '<button type="button" data-role="none" class="ak-btn" data-act="open">' . ($s ? 'Adresse ändern' : 'Adresse eingeben') . '</button>';
     echo '<div class="ak-addr-form"' . ($closed ? ' hidden' : '') . '>';
-    if ($home) echo '<label>Ort oder Postleitzahl <input type="text" data-role="none" class="g" autocomplete="off" placeholder="z. B. 4910 oder Ried im Innkreis" value="' . akv_h($p['gemeinde']) . '"></label><div class="ak-results"></div>';
-    elseif ($p['gkz'] === '') echo '<p class="ak-sub">Für diesen Standort ist noch keine Gemeinde gewählt.</p>';
-    echo '<div class="ak-addr-src"></div></div>'
-       . '<p class="ak-sub"><a href="index.php?tab=place&amp;loc=' . akv_h($lid) . '" data-ajax="false">Weitere Möglichkeiten: iCal-Link, Standorte, Umkreis</a></p></aside>';
+    if ($new) echo '<label>Name <input type="text" data-role="none" class="n" maxlength="40" placeholder="z. B. Arbeit, Schule, Oma" autocomplete="off"></label>';
+    echo '<label>Ort oder Postleitzahl <input type="text" data-role="none" class="g" autocomplete="off" placeholder="z. B. 4910 oder Ried im Innkreis" value="' . akv_h($p['gemeinde']) . '"></label><div class="ak-results"></div>'
+       . '<div class="ak-addr-src"></div>'
+       . '<details class="ak-own" hidden><summary>Eigener Kalender-Link (iCal) oder Abfallseite</summary><div class="ak-row"><label>Internetadresse <input type="url" data-role="none" class="u" placeholder="https://… oder webcal://…"></label>'
+       . '<button type="button" data-role="none" class="ak-btn" data-act="probe">Prüfen</button></div><div class="ak-own-out"></div></details>';
+    if ($new) echo '<button type="button" data-role="none" class="ak-btn" data-act="only" hidden>Nur ASZ und Kompostieranlagen, ohne Müllabfuhr</button>';
+    echo '</div>';
+    if ($new) echo '<p class="ak-sub">ASZ und Kompostieranlagen werden automatisch rund um diesen Ort gesucht.</p>';
+    echo '</aside>';
 }
 
 // small page for the Loxone app (block "Webseite"): only the next pickups; $only: id of one place
@@ -211,15 +216,23 @@ function akv_render($d, $months = 0, $admin = false) {
         $lid = isset($f['loc']) && isset($places[$f['loc']]) ? $f['loc'] : 'zuhause';
         $groups[$lid][] = $f;
     }
-    if ($multi) {
+    $add = $admin && count($places) < 9;               // home + 8
+    if ($multi || $add) {
         // tabs instead of #anchors: jQuery Mobile (LoxBerry) intercepts hash links, so they did nothing
         echo '<nav class="ak-toc" role="tablist">';
-        foreach ($places as $lid => $p) {
+        if ($multi) foreach ($places as $lid => $p) {
             $nt = isset($vals['naechste_tage' . $p['suffix']]) && !empty($p['source']) ? (int)$vals['naechste_tage' . $p['suffix']] : -1;
             echo '<button type="button" data-role="none" class="ak-tab" role="tab" data-ort="' . akv_h($lid) . '">' . akv_h($p['name'])
                . ($nt >= 0 && $nt <= 1 ? ' <span class="ak-tab-badge">' . ($nt === 0 ? 'heute' : 'morgen') . '</span>' : '') . '</button>';
         }
-        echo '<button type="button" data-role="none" class="ak-tab ak-tab-all" role="tab" data-ort="*">Alle Orte</button></nav>';
+        if ($multi) echo '<button type="button" data-role="none" class="ak-tab ak-tab-all" role="tab" data-ort="*">Alle Orte</button>';
+        if ($add) echo '<button type="button" data-role="none" class="ak-tab-add" id="ak-add-place" aria-expanded="false">+ Ort hinzufügen</button>';
+        echo '</nav>';
+        if ($add) {
+            echo '<div id="ak-new-place" hidden>';
+            akv_address_panel('', array('gkz' => '', 'gemeinde' => '', 'source' => array()));
+            echo '</div>';
+        }
     }
     foreach ($places as $lid => $p) {
         $sfx = $p['suffix'];
@@ -238,7 +251,7 @@ function akv_render($d, $months = 0, $admin = false) {
         echo '<div class="ak-duo' . ($admin ? ' two' : '') . '"><div class="ak-panel">';
         if (empty($p['source'])) {
             echo '<div class="ak-panel-h"><h3>Nächste Abholungen</h3></div><p class="ak-sub">Für ' . akv_h($p['name']) . ' ist noch keine Adresse gewählt'
-               . ($admin ? ' – bitte daneben eingeben' : '') . '.</p>';
+               . ($admin ? ' – bitte bei „Adresse“ eingeben' : '') . '.</p>';
         } else {
             akv_next_list($p, $hidden);
         }

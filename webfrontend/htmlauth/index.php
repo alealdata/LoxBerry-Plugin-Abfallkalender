@@ -3,7 +3,7 @@ require_once "loxberry_web.php";
 require_once "common.php";
 require_once LBPHTMLDIR . "/view_lib.php";
 
-$tabs = array('overview' => 'Übersicht', 'place' => 'Ort & Quelle', 'hours' => 'Öffnungszeiten', 'loxone' => 'Loxone & MQTT', 'settings' => 'Einstellungen');
+$tabs = array('overview' => 'Übersicht', 'place' => 'Orte', 'hours' => 'Öffnungszeiten', 'loxone' => 'Loxone & MQTT', 'settings' => 'Einstellungen');
 $tab = isset($_GET['tab']) && is_string($_GET['tab']) && isset($tabs[$_GET['tab']]) ? $_GET['tab'] : (isset($_GET['tab']) && $_GET['tab'] === 'address' ? 'place' : 'overview');
 $navbar = array();
 $i = 1;
@@ -51,7 +51,7 @@ $searchRunning = file_exists(LBPLOGDIR . '/discover.running') && time() - filemt
 <link rel="stylesheet" href="ui.css?v=<?= h(@filemtime(__DIR__ . '/ui.css')) ?>">
 <div id="ak-app">
 <?php if (empty($src) && $tab !== 'place' && $tab !== 'overview'): ?>
-  <div class="ak-msg ak-err">Noch keine Quelle für die Abfuhrtermine gewählt. <a href="index.php?tab=place" data-ajax="false">Jetzt unter „Ort &amp; Quelle“ einrichten</a>.</div>
+  <div class="ak-msg ak-err">Noch keine Quelle für die Abfuhrtermine gewählt. <a href="index.php?tab=place" data-ajax="false">Jetzt unter „Orte“ einrichten</a>.</div>
 <?php endif; ?>
 
 <?php if ($tab === 'overview'): ?>
@@ -139,154 +139,64 @@ $searchRunning = file_exists(LBPLOGDIR . '/discover.running') && time() - filemt
   </details>
 
 <?php elseif ($tab === 'place'): ?>
-  <h2 class="ak-h">1. Gemeinde</h2>
-  <div class="ak-form">
-<?php if ($cfg['gkz']): ?>
-    <p style="margin:0">Gewählt: <strong><?= h($cfg['gemeinde']) ?></strong> <span class="ak-sub">(Gemeindekennziffer <?= h($cfg['gkz']) ?>)</span></p>
-<?php else: ?>
-    <p style="margin:0">Noch keine Gemeinde gewählt.</p>
+  <h2 class="ak-h">Orte</h2>
+  <p class="ak-sub">Je Ort genügt eine Adresse: Sie gilt für die Müllabfuhr, und rund um diesen Ort werden auch die Altstoffsammelzentren und Kompostieranlagen gesucht.</p>
+<?php
+$byId = array('zuhause' => array('c' => is_array($cfg['center']) ? $cfg['center'] : array(), 'km' => (int)$cfg['radius_km']));
+foreach ((is_array($cfg['locations']) ? $cfg['locations'] : array()) as $l) if (is_array($l) && !empty($l['id']))
+    $byId[$l['id']] = array('c' => $l, 'km' => (int)(isset($l['radius_km']) ? $l['radius_km'] : $cfg['radius_km']));
+foreach ($d['places'] as $lid => $p):
+    $c = $byId[$lid]['c'];
+    $auto = empty($c['label']) || strpos($c['label'], 'Ortsmitte') === 0;
+    $s = !empty($p['source']) ? $p['source'] : array();
+    // proposal for the exact position: the pickup address, sent to OpenStreetMap only on click
+    $exact = !empty($s['label']) && $s['type'] !== 'ical' && preg_match('/\d/', $s['label']) ? $s['label'] . ', ' . $p['gemeinde'] : '';
+?>
+  <section class="ak-form ak-locbox ak-pcard" id="loc-<?= h($lid) ?>" data-id="<?= h($lid) ?>">
+    <div class="ak-duo two">
+      <div class="ak-place-set">
+        <div class="ak-row">
+          <label>Name <input type="text" data-role="none" name="name" maxlength="40" value="<?= h($p['name']) ?>"></label>
+          <label>Umkreis (km) <input type="number" data-role="none" name="km" min="1" max="100" value="<?= $byId[$lid]['km'] ?>"></label>
+        </div>
+<?php if (!empty($c['lat'])): ?>
+        <p>ASZ und Kompostieranlagen: rund um <strong><?= h(!empty($c['label']) ? $c['label'] : $c['lat'] . ', ' . $c['lon']) ?></strong>
+          <a class="ak-sub" href="https://www.openstreetmap.org/?mlat=<?= h($c['lat']) ?>&amp;mlon=<?= h($c['lon']) ?>#map=14/<?= h($c['lat']) ?>/<?= h($c['lon']) ?>" target="_blank" rel="noopener">Karte</a><br>
+          <span class="ak-sub"><?= $auto ? 'automatisch von der Müllabfuhr übernommen' : 'eigene Position' ?></span></p>
+        <details>
+          <summary>Position genauer festlegen</summary>
+          <div class="ak-row" style="margin-top:8px">
+            <label>Adresse <input type="text" data-role="none" name="q" placeholder="Straße Hausnummer, Ort" value="<?= h($exact) ?>"></label>
+            <button type="button" data-role="none" class="ak-btn" data-act="geo">Suchen</button>
+          </div>
+          <p class="ak-sub">Nur sinnvoll in größeren Gemeinden. Beim Suchen geht die Adresse an OpenStreetMap, gespeichert wird die gefundene Position.</p>
+          <div class="ak-results geo-out"></div>
+          <div class="ak-row">
+            <label>Breite <input type="text" data-role="none" name="lat" placeholder="48.2104"></label>
+            <label>Länge <input type="text" data-role="none" name="lon" placeholder="13.4886"></label>
+            <button type="button" data-role="none" class="ak-btn" data-act="coords">Übernehmen</button>
+          </div>
+        </details>
+<?php if (!$auto && $p['gkz'] !== ''): ?>
+        <div><button type="button" data-role="none" class="ak-btn" data-act="auto">Wieder von der Müllabfuhr übernehmen</button></div>
 <?php endif; ?>
-    <label>Gemeinde oder Postleitzahl suchen
-      <input type="text" data-role="none" id="ak-gem-q" placeholder="z. B. Hohenzell, 4921, Graz, St. Pölten" autocomplete="off">
-    </label>
-    <div id="ak-gem-results" class="ak-results"></div>
-    <p class="ak-sub" style="margin:0">Alle 2092 Gemeinden Österreichs inkl. der 15 Statutarstädte (Magistrat). Quelle: Statistik Austria, Wikidata.</p>
-  </div>
-
-<?php if ($cfg['gkz']): ?>
-  <h2 class="ak-h">2. Quelle der Abfuhrtermine</h2>
-  <div class="ak-form">
-    <p style="margin:0">Aktuell:
-<?php if ($src): ?>
-      <strong><?= h(isset($srcTypes[$src['type']]) ? $srcTypes[$src['type']] : $src['type']) ?></strong><?= !empty($src['label']) ? ' – ' . h($src['label']) : '' ?>
-      <span class="ak-sub"><?= h(isset($src['page_url']) ? $src['page_url'] : (isset($src['url']) ? $src['url'] : (isset($src['base']) ? $src['base'] : ''))) ?></span>
-<?php else: ?>
-      <strong>noch keine</strong>
 <?php endif; ?>
-    </p>
-    <div><button type="button" data-role="none" class="ak-btn ak-primary" id="ak-detect">Quelle suchen (Gemeinde-Website, Umweltverband)</button></div>
-    <div id="ak-detect-out"></div>
-    <details>
-      <summary>Adresse selbst eingeben (iCal-Link oder Abfallseite der Gemeinde)</summary>
-      <div class="ak-row" style="margin-top:8px">
-        <label>Adresse <input type="url" data-role="none" id="ak-probe-url" placeholder="https://… oder webcal://…"></label>
-        <button type="button" data-role="none" class="ak-btn" id="ak-probe">Prüfen</button>
-      </div>
-      <p class="ak-sub">Viele Gemeinden und Abfallverbände bieten einen Kalender zum Abonnieren an („iCal“, „Kalender-Abo“, „webcal“). Diese Adresse hier einfügen.</p>
-      <div id="ak-probe-out"></div>
-    </details>
-  </div>
-
-  <h2 class="ak-h">3. Standorte für ASZ und Kompostieranlagen im Umkreis</h2>
-  <p class="ak-sub">Um jeden Standort wird im eigenen Radius gesucht – z. B. Zuhause, Arbeit, Schule. Die Abfuhrtermine gelten immer für die Gemeinde oben.
-     Am einfachsten über Postleitzahl oder Ort (Ortsmitte der Gemeinde, ohne Internetabfrage). Genaue Adressen gehen nur für die Suche an OpenStreetMap (Nominatim); gespeichert werden nur die Koordinaten.</p>
-
-  <div class="ak-form ak-locbox" id="ak-home">
-    <div class="ak-row">
-      <label>Name <input type="text" data-role="none" name="name" maxlength="40" value="<?= h($cfg['home_name'] ?: 'Zuhause') ?>"></label>
-      <label>Radius (km) <input type="number" data-role="none" name="km" min="1" max="100" value="<?= (int)$cfg['radius_km'] ?>"></label>
-      <button type="button" data-role="none" class="ak-btn ak-primary" id="ak-home-save">Speichern</button>
-    </div>
-    <p style="margin:0">Ort: <strong><?= h(!empty($cfg['center']['label']) ? $cfg['center']['label'] : (!empty($cfg['center']) ? $cfg['center']['lat'] . ', ' . $cfg['center']['lon'] : 'nicht gesetzt')) ?></strong>
-      <?php if (!empty($cfg['center']['lat'])): ?><a class="ak-sub" href="https://www.openstreetmap.org/?mlat=<?= h($cfg['center']['lat']) ?>&amp;mlon=<?= h($cfg['center']['lon']) ?>#map=13/<?= h($cfg['center']['lat']) ?>/<?= h($cfg['center']['lon']) ?>" target="_blank" rel="noopener">Karte</a><?php endif; ?></p>
-    <div class="ak-row">
-      <button type="button" data-role="none" class="ak-btn" id="ak-center-gem">Ortsmitte der Gemeinde verwenden</button>
-      <label>Adresse suchen <input type="text" data-role="none" id="ak-geo-q" placeholder="Straße Hausnummer, Ort"></label>
-      <button type="button" data-role="none" class="ak-btn" id="ak-geo">Suchen</button>
-    </div>
-    <div id="ak-geo-out" class="ak-results"></div>
-    <details>
-      <summary>Koordinaten eingeben</summary>
-      <div class="ak-row" style="margin-top:8px">
-        <label>Breite <input type="text" data-role="none" id="ak-lat" placeholder="48.2104"></label>
-        <label>Länge <input type="text" data-role="none" id="ak-lon" placeholder="13.4886"></label>
-        <button type="button" data-role="none" class="ak-btn" id="ak-center-manual">Übernehmen</button>
-      </div>
-    </details>
-  </div>
-
-<?php foreach ((is_array($cfg['locations']) ? $cfg['locations'] : array()) as $loc): if (!is_array($loc) || empty($loc['id'])) continue; ?>
-  <div class="ak-form ak-locbox ak-loc-item" id="loc-<?= h($loc['id']) ?>" data-id="<?= h($loc['id']) ?>" data-gkz="<?= h(isset($loc['gkz']) ? $loc['gkz'] : '') ?>" data-lat="<?= h(isset($loc['lat']) ? $loc['lat'] : '') ?>" data-lon="<?= h(isset($loc['lon']) ? $loc['lon'] : '') ?>" data-label="<?= h(isset($loc['label']) ? $loc['label'] : '') ?>">
-    <div class="ak-row">
-      <label>Name <input type="text" data-role="none" name="name" maxlength="40" value="<?= h(isset($loc['name']) ? $loc['name'] : '') ?>"></label>
-      <label>Radius (km) <input type="number" data-role="none" name="km" min="1" max="100" value="<?= (int)(isset($loc['radius_km']) ? $loc['radius_km'] : $cfg['radius_km']) ?>"></label>
-      <button type="button" data-role="none" class="ak-btn ak-primary" data-act="save">Speichern</button>
-      <button type="button" data-role="none" class="ak-btn ak-danger" data-act="delete">Löschen</button>
-    </div>
-    <p style="margin:0">Ort: <strong class="lbl"><?= h(!empty($loc['label']) ? $loc['label'] : (isset($loc['lat']) ? $loc['lat'] . ', ' . $loc['lon'] : '')) ?></strong>
-      <?php if (isset($loc['lat'])): ?><a class="ak-sub" href="https://www.openstreetmap.org/?mlat=<?= h($loc['lat']) ?>&amp;mlon=<?= h($loc['lon']) ?>#map=14/<?= h($loc['lat']) ?>/<?= h($loc['lon']) ?>" target="_blank" rel="noopener">Karte</a><?php endif; ?>
-      <span class="ak-sub"> · Loxone/MQTT: <code>ort_<?= h($loc['id']) ?>_offen</code>, <code>ort_<?= h($loc['id']) ?>_text</code></span></p>
-    <div class="ak-loc-src">
-      <p style="margin:0"><strong>Abfuhrtermine:</strong>
-        Gemeinde <strong><?= h(!empty($loc['gemeinde']) ? $loc['gemeinde'] : '–') ?></strong> ·
-<?php $ls = isset($loc['source']) && is_array($loc['source']) ? $loc['source'] : array(); ?>
-<?php if ($ls): ?>
-        Quelle: <?= h(isset($srcTypes[$ls['type']]) ? $srcTypes[$ls['type']] : $ls['type']) ?><?= !empty($ls['label']) ? ' – ' . h($ls['label']) : '' ?>
-        <span class="ak-sub"> · Werte z. B. <code>restabfall_tage_ort_<?= h($loc['id']) ?></code></span>
-<?php else: ?>
-        <span class="ak-sub">noch keine Quelle gewählt</span>
+        <p class="ak-sub">Loxone/MQTT: <code>ort_<?= h($lid) ?>_offen</code><?php if ($p['types']): ?>, <code><?= h(key($p['types']) . '_tage' . $p['suffix']) ?></code><?php endif; ?></p>
+        <div class="ak-row">
+          <button type="button" data-role="none" class="ak-btn ak-primary" data-act="save">Name und Umkreis speichern</button>
+<?php if ($lid !== 'zuhause'): ?>
+          <button type="button" data-role="none" class="ak-btn ak-danger" data-act="delete">Ort löschen</button>
 <?php endif; ?>
-      </p>
-<?php if (!empty($loc['gkz'])): ?>
-      <div class="ak-row">
-        <button type="button" data-role="none" class="ak-btn" data-act="detect">Quelle suchen (Gemeinde-Website, Umweltverband)</button>
-        <label>oder iCal-Link / Abfallseite <input type="url" data-role="none" name="probe" placeholder="https://… oder webcal://…"></label>
-        <button type="button" data-role="none" class="ak-btn" data-act="probe">Prüfen</button>
+        </div>
       </div>
-      <div class="detect-out"></div>
-<?php else: ?>
-      <p class="ak-sub" style="margin:0">Zuerst unter „Ort ändern“ Postleitzahl oder Ort wählen – dann kann die Quelle gesucht werden.</p>
-<?php endif; ?>
+<?php akv_address_panel($lid, $p); ?>
     </div>
-    <details>
-      <summary>Ort ändern</summary>
-      <div class="ak-row" style="margin-top:8px">
-        <label>Postleitzahl oder Ort <input type="text" data-role="none" name="plz" placeholder="z. B. 4910 oder Ried im Innkreis" autocomplete="off"></label>
-      </div>
-      <div class="ak-results plz-out"></div>
-      <div class="ak-row">
-        <label>oder Adresse suchen <input type="text" data-role="none" name="q" placeholder="Straße Hausnummer, Ort"></label>
-        <button type="button" data-role="none" class="ak-btn" data-act="geo">Suchen</button>
-      </div>
-      <div class="ak-results geo-out"></div>
-      <div class="ak-row">
-        <label>Breite <input type="text" data-role="none" name="lat" value="<?= h(isset($loc['lat']) ? $loc['lat'] : '') ?>"></label>
-        <label>Länge <input type="text" data-role="none" name="lon" value="<?= h(isset($loc['lon']) ? $loc['lon'] : '') ?>"></label>
-      </div>
-    </details>
-  </div>
+  </section>
 <?php endforeach; ?>
-
-<?php if (count(is_array($cfg['locations']) ? $cfg['locations'] : array()) < 8): ?>
-  <div class="ak-form ak-locbox ak-loc-item ak-loc-new" data-id="">
-    <strong>Standort hinzufügen</strong>
-    <div class="ak-row">
-      <label>Name <input type="text" data-role="none" name="name" maxlength="40" placeholder="z. B. Arbeit, Schule, Oma"></label>
-      <label>Radius (km) <input type="number" data-role="none" name="km" min="1" max="100" value="<?= (int)min(10, $cfg['radius_km']) ?>"></label>
-    </div>
-    <div class="ak-row">
-      <label>Postleitzahl oder Ort <input type="text" data-role="none" name="plz" placeholder="z. B. 4910 oder Ried im Innkreis" autocomplete="off"></label>
-    </div>
-    <div class="ak-results plz-out"></div>
-    <details>
-      <summary>oder genaue Adresse suchen</summary>
-      <div class="ak-row" style="margin-top:8px">
-        <label>Adresse <input type="text" data-role="none" name="q" placeholder="Straße Hausnummer, Ort"></label>
-        <button type="button" data-role="none" class="ak-btn" data-act="geo">Suchen</button>
-      </div>
-    </details>
-    <div class="ak-results geo-out"></div>
-    <p class="ak-sub sel" style="margin:0"></p>
-    <details>
-      <summary>oder Koordinaten eingeben</summary>
-      <div class="ak-row" style="margin-top:8px">
-        <label>Breite <input type="text" data-role="none" name="lat" placeholder="48.2104"></label>
-        <label>Länge <input type="text" data-role="none" name="lon" placeholder="13.4886"></label>
-      </div>
-    </details>
-    <div><button type="button" data-role="none" class="ak-btn ak-primary" data-act="save">Standort anlegen</button></div>
-  </div>
-<?php endif; ?>
+<?php if (count($d['places']) < 9): ?>
+  <div id="ak-new-place"><?php akv_address_panel('', array('gkz' => '', 'gemeinde' => '', 'source' => array())); ?></div>
+<?php else: ?>
+  <p class="ak-sub">Mehr als 8 weitere Orte sind nicht möglich.</p>
 <?php endif; ?>
 
 <?php elseif ($tab === 'hours'): ?>
@@ -301,7 +211,7 @@ $searchRunning = file_exists(LBPLOGDIR . '/discover.running') && time() - filemt
 <?php foreach ((is_array($cfg['locations']) ? $cfg['locations'] : array()) as $loc): if (!is_array($loc) || empty($loc['id'])) continue; ?>
       · <?= h(isset($loc['name']) ? $loc['name'] : $loc['id']) ?> (<?= (int)(isset($loc['radius_km']) ? $loc['radius_km'] : $cfg['radius_km']) ?> km)
 <?php endforeach; ?>
-      (<a href="index.php?tab=place" data-ajax="false">Standorte verwalten</a>).
+      (<a href="index.php?tab=place" data-ajax="false">Orte verwalten</a>).
       Quellen: altstoffsammelzentrum.at (alle ASZ in Oberösterreich, mit Öffnungszeiten), OpenStreetMap (© OpenStreetMap-Mitwirkende, ODbL) und die Seiten der Gemeinden.</p>
     <div id="ak-search-state" class="ak-sub" data-running="<?= $searchRunning ? '1' : '0' ?>">
       <?= $searchRunning ? 'Suche läuft …' : '' ?>
@@ -388,7 +298,7 @@ $searchRunning = file_exists(LBPLOGDIR . '/discover.running') && time() - filemt
   <h2 class="ak-h">Anzeige in der Loxone App</h2>
   <div class="ak-form">
     <p class="ak-sub" style="margin:0">Kompakte Seite nur mit den nächsten Abholungen – Adresse beim Baustein <em>Webseite</em> eintragen. Das Handy muss den LoxBerry erreichen (Heimnetz oder VPN).
-       Hell/Dunkel richtet sich nach dem Gerät. Nur ein Ort: <code>&amp;ort=zuhause</code> bzw. die Kennung des Standorts anhängen.</p>
+       Hell/Dunkel richtet sich nach dem Gerät. Nur ein Ort: <code>&amp;ort=zuhause</code> bzw. die Kennung des Orts anhängen.</p>
     <div class="ak-share-row">
       <input type="text" readonly id="ak-compact-url" value="<?= h($viewUrl) ?>&amp;ansicht=kompakt" aria-label="Adresse der kompakten Ansicht">
       <button type="button" data-role="none" class="ak-btn ak-primary" id="ak-compact-copy">Adresse kopieren</button>

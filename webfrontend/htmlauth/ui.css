@@ -116,3 +116,12 @@ a.ak-btn { font-weight: normal !important; line-height: normal !important; displ
 #ak-app input.ak-bad { border-color: #b42318; background: #fdf3f2; }
 .ak-hero .ak-btn { background: transparent; border-color: rgba(255,255,255,.7); color: #fff !important; padding: 5px 14px; }
 .ak-hero .ak-btn:hover { background: rgba(255,255,255,.15); }
+.ak-tab-add { padding: 7px 16px; border-radius: 999px; background: transparent; border: 1px dashed #5b9419; color: #3d7a0f; font: inherit; font-weight: 600; cursor: pointer; }
+.ak-tab-add:hover { background: #f0f7e6; }
+#ak-new-place { max-width: 560px; margin: 12px 0; }
+#ak-new-place[hidden] { display: none; }
+.ak-addr-new { border-style: dashed; border-color: #6dac20; }
+.ak-addr .ak-btn { align-self: flex-start; }
+.ak-pcard .ak-duo { margin: 0; }
+.ak-place-set { display: flex; flex-direction: column; gap: 12px; }
+.ak-place-set p { margin: 0; }

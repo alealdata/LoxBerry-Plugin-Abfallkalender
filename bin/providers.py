@@ -226,7 +226,7 @@ def fetch(source, today=None, getter=None):
         if "BEGIN:VCALENDAR" not in text[:2000].upper():
             raise ValueError("Die Adresse liefert keinen iCal-Kalender")
         return ics.parse(text, today=today)
-    raise ValueError("Keine Quelle für die Abfuhrtermine eingestellt – bitte unter „Ort & Quelle“ wählen")
+    raise ValueError("Keine Quelle für die Abfuhrtermine eingestellt – bitte unter „Orte“ wählen")
 
 
 def source_key(source):

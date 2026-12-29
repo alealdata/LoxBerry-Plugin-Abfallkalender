@@ -124,8 +124,10 @@ switch ($action) {
     case 'set_source':
         $src = isset($_POST['source']) && is_string($_POST['source']) ? $_POST['source'] : '';
         if (strlen($src) > 4000 || !is_array(json_decode($src, true))) reply(array('ok' => false, 'error' => 'Ungültige Quelle'));
+        $new = p('new') === '1';
         $loc = preg_match('/^[a-z0-9_]{1,30}$/', p('loc')) ? p('loc') : 'zuhause';
-        reply(ak_cli('set-source', array('json' => $src, 'loc' => $loc, 'gkz' => $loc === 'zuhause' && preg_match('/^\d{5}$/', p('gkz')) ? p('gkz') : null)));
+        reply(ak_cli('set-source', array('json' => $src, 'loc' => $new ? null : $loc, 'new' => $new ? '1' : null, 'name' => $new ? mb_substr(p('name'), 0, 40) : null,
+                                         'gkz' => preg_match('/^\d{5}$/', p('gkz')) ? p('gkz') : null)));
 
     case 'geocode':
         if (mb_strlen(p('q')) < 3) reply(array('ok' => false, 'error' => 'Bitte eine Adresse eingeben'));
@@ -133,7 +135,7 @@ switch ($action) {
 
     case 'set_center':
         $mode = in_array(p('mode'), array('gemeinde', 'address', 'manual'), true) ? p('mode') : 'manual';
-        reply(ak_cli('set-center', array('mode' => $mode, 'lat' => p('lat'), 'lon' => p('lon'), 'label' => mb_substr(p('label'), 0, 200))));
+        reply(ak_cli('set-center', array('mode' => $mode, 'loc' => preg_match('/^[a-z0-9_]{1,30}$/', p('loc')) ? p('loc') : 'zuhause', 'lat' => p('lat'), 'lon' => p('lon'), 'label' => mb_substr(p('label'), 0, 200))));
 
     case 'mail_send':
         if (mb_strlen(p('to')) > 500) reply(array('ok' => false, 'error' => 'Zu viele Empfänger'));
@@ -145,13 +147,13 @@ switch ($action) {
 
     case 'set_location':
         $loc = array('id' => preg_match('/^[a-z0-9_]{1,30}$/', p('id')) ? p('id') : '', 'name' => mb_substr(p('name'), 0, 40),
-                     'radius_km' => (int)p('km', '10'), 'label' => mb_substr(p('label'), 0, 200));
+                     'radius_km' => (int)p('km'), 'label' => mb_substr(p('label'), 0, 200));
         if (preg_match('/^\d{5}$/', p('gkz'))) $loc['gkz'] = p('gkz');
         if (p('lat') !== '' && p('lon') !== '') { $loc['lat'] = (float)str_replace(',', '.', p('lat')); $loc['lon'] = (float)str_replace(',', '.', p('lon')); }
         reply(ak_cli('set-location', array('json' => json_encode($loc, JSON_UNESCAPED_UNICODE))));
 
     case 'delete_location':
-        if (!preg_match('/^[a-z0-9_]{1,30}$/', p('id'))) reply(array('ok' => false, 'error' => 'Standort unbekannt'));
+        if (!preg_match('/^[a-z0-9_]{1,30}$/', p('id'))) reply(array('ok' => false, 'error' => 'Ort unbekannt'));
         reply(ak_cli('delete-location', array('id' => p('id'))));
 
     case 'set_radius':

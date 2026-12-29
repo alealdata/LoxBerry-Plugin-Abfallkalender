@@ -6,7 +6,7 @@ und Kompostieranlagen in einem einstellbaren Umkreis, mit Öffnungszeiten und �
 ## Einrichten
 
 Am schnellsten in der **Übersicht** rechts unter „Adresse“: Ort oder Postleitzahl, Straße und Hausnummer eingeben, speichern.
-Im Hintergrund wird die passende Quelle gesucht. Alle Möglichkeiten im Detail bietet der Reiter **„Ort & Quelle“**:
+Im Hintergrund wird die passende Quelle gesucht. Alle Möglichkeiten im Detail bietet der Reiter **„Orte“**:
 
 1. **Gemeinde** suchen (Name oder PLZ) – alle 2092 Gemeinden inkl. der 15 Statutarstädte (Magistrat),
    mitgeliefert in `bin/gemeinden.json` (Statistik Austria Gemeindeverzeichnis, CC BY 4.0; Website/Koordinaten: Wikidata, CC0).
@@ -22,17 +22,17 @@ Im Hintergrund wird die passende Quelle gesucht. Alle Möglichkeiten im Detail b
    - **zerowaste.io** – Abfallkalender des Umweltverbands Vorarlberg (alle Vorarlberger Gemeinden, Straße/Hausnummer)
    - **iCal/webcal-Links** auf den Abfallseiten der Gemeinde
    - sonst: Link auf die Abfallseiten der Gemeinde und Feld für einen eigenen **iCal-Link** (z. B. vom Abfallverband)
-3. **Standorte** für die Umkreissuche: Zuhause (Ortsmitte der Gemeinde, eine Adresse oder Koordinaten) und bis zu 8
-   weitere wie Arbeit oder Schule, jeweils mit eigenem Radius – am einfachsten über **Postleitzahl oder Ort**
-   (Ortsmitte der Gemeinde aus der mitgelieferten Liste, ohne Internetabfrage). Adressen gehen nur zur Suche an OpenStreetMap Nominatim,
-   gespeichert werden die Koordinaten. Jede Anlage erscheint einmal, beim nächstgelegenen Standort, mit Entfernung zu allen.
-   **Jeder Standort kann eigene Abfuhrtermine haben**: Gemeinde kommt aus PLZ/Ort bzw. der Adresse, die Quelle wird wie bei
-   Zuhause auf der Gemeinde-Website gesucht. Übersicht, geteilte Ansicht, Outlook (`api.php?format=ics&ort=<id>`) und E-Mail
+3. **Weitere Orte** (bis zu 8, z. B. Arbeit, Schule): in der Übersicht auf **„+ Ort hinzufügen“**, Name und Ort bzw. Postleitzahl
+   eingeben, Straße und Hausnummer wählen, speichern. Ohne Müllabfuhr geht es auch („Nur ASZ und Kompostieranlagen“).
+   **ASZ und Kompostieranlagen** werden automatisch rund um denselben Ort gesucht (Ortsmitte der Gemeinde, ohne Internetabfrage).
+   Name, Umkreis und bei Bedarf eine genauere Position stehen im Reiter „Orte“; nur bei der Suche nach einer genauen Position
+   geht die Adresse an OpenStreetMap Nominatim. Jede Anlage erscheint einmal, beim nächstgelegenen Ort, mit Entfernung zu allen.
+   Übersicht, geteilte Ansicht, Outlook (`api.php?format=ics&ort=<id>`) und E-Mail
    (ein .ics je Ort) sind nach Ort gegliedert. Terminwerte der Orte mit Endung: `restabfall_tage_ort_<id>`,
    `naechste_text_ort_<id>` (eine Vorsilbe würde in Loxone auch von `restabfall_tage=\v` gefunden); MQTT
    `abfall/ort_<id>/restabfall/tage`. Adresssuche: Beschriftung „Straße Nr, PLZ Gemeinde“ aus der eigenen Gemeindeliste
    (OSM-Hierarchie ist teils falsch, z. B. „Aspach, Helpfau-Uttendorf“), Treffer mit passender PLZ zuerst, Ortsmitte als Auswahl.
-   Pro Standort: `ort_<id>_offen` (Anzahl jetzt geöffnet), `ort_<id>_asz_offen`, `ort_<id>_kompost_offen`, `ort_<id>_anlagen`,
+   Pro Ort: `ort_<id>_offen` (Anzahl jetzt geöffnet), `ort_<id>_asz_offen`, `ort_<id>_kompost_offen`, `ort_<id>_anlagen`,
    `ort_<id>_text` („ASZ X bis 17:30 (1,2 km)“ bzw. „nichts geöffnet – als Nächstes …“).
 
 Nicht automatisch lesbar sind u. a. Citiesapps (Kärnten/Steiermark), die Verbände Amstetten, Bruck/Leitha, Lilienfeld, Neunkirchen und Tulln (nur PDF oder eigene App) und eigene
